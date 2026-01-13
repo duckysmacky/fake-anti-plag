@@ -5,6 +5,7 @@ use rand::Rng;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
+use tower_http::cors::{Any, CorsLayer};
 use axum::{
     extract::Multipart,
     http::StatusCode,
@@ -41,7 +42,13 @@ async fn main() {
     };
 
     let app = Router::new()
-        .route("/upload", post(upload));
+        .route("/upload", post(upload))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods(Any)
+                .allow_headers(Any),
+        );
 
     if let Err(err) = axum::serve(listener, app).await {
         eprintln!("Unable to start server: {}", err);
