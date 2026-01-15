@@ -1,8 +1,5 @@
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, OnceLock};
 use rand::Rng;
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 use tower_http::cors::{Any, CorsLayer};
@@ -13,40 +10,42 @@ use axum::{
     routing::post,
     Router,
 };
+use dto::{UploadResponse, ErrorResponse};
 
-type Hash = [u8; 32];
-type ScoresMap = Arc<Mutex<HashMap<Hash, f32>>>;
+mod dto;
+mod db;
 
-static HASH_SCORES: OnceLock<ScoresMap> = OnceLock::new();
+pub type Hash = [u8; 32];
+type APIError = (StatusCode, Json<ErrorResponse>);
 
-#[derive(Serialize)]
-struct UploadResponse {
-    score: f32,
+#[derive(Clone)]
+struct UploadInfo {
     file_name: String,
-    bytes_received: usize,
+    score: f32,
     char_count: usize,
     word_count: usize,
 }
 
-#[derive(Serialize)]
-struct ErrorResponse {
-    error: String,
+impl UploadInfo {
+    pub fn new(file_name: String, text: String) -> Self {
+        UploadInfo {
+            file_name,
+            score: generate_score(),
+            char_count: text.chars().count(),
+            word_count: text.split_whitespace().count(),
+        }
+    }
 }
 
 #[tokio::main]
 async fn main() {
     let addr = SocketAddr::from(([127, 0, 0, 1], 8080));
 
-    let listener = match TcpListener::bind(addr).await {
-        Ok(l) => {
-            println!("Listening on {}", addr);
-            l
-        },
-        Err(err) => {
-            eprintln!("[Error] Unable to bind a TCP listener: {}", err);
-            std::process::exit(1);
-        }
-    };
+    let listener = TcpListener::bind(addr).await.unwrap_or_else(|err| {
+        eprintln!("[Error] Unable to bind a TCP listener: {}", err);
+        std::process::exit(1);
+    });
+    println!("Listening on {}", addr);
 
     let app = Router::new()
         .route("/upload", post(upload))
@@ -62,7 +61,7 @@ async fn main() {
     }
 }
 
-async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, (StatusCode, Json<ErrorResponse>)> {
+async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, APIError> {
     while let Some(field) = multipart
         .next_field()
         .await
@@ -78,34 +77,31 @@ async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, (Statu
 
         println!("Received file '{}': {} bytes", file_name, data.len());
 
-        let text = String::from_utf8(data.to_vec()).map_err(|_| {(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Json(ErrorResponse {
-                error: "Uploaded file is not valid UTF-8 text".into()
-            })
-        )})?;
-
-        let char_count = text.chars().count();
-        let word_count = text.split_whitespace().count();
-
         let hash = hash_content(&data);
-        let mut scores = {
-            let scores = get_scores_map();
-            scores.lock().unwrap()
+
+        let upload_info = match db::get_upload(&hash) {
+            Some(info) => info,
+            None => {
+                let text = String::from_utf8(data.to_vec()).map_err(|_| {(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    Json(ErrorResponse {
+                        error: "Uploaded file is not valid UTF-8 text".into()
+                    })
+                )})?;
+
+                let upload_info = UploadInfo::new(file_name, text);
+
+                db::save_upload(hash, upload_info.clone());
+                upload_info
+            }
         };
 
-        let score = scores.entry(hash)
-            .or_insert_with(|| {
-                println!("Saving new score...");
-                generate_score()
-            });
-
         let response = UploadResponse {
-            score: *score,
-            file_name,
+            score: upload_info.score,
+            file_name: upload_info.file_name,
+            char_count: upload_info.char_count,
+            word_count: upload_info.word_count,
             bytes_received: data.len(),
-            char_count,
-            word_count,
         };
 
         return Ok(Json(response));
@@ -119,7 +115,7 @@ async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, (Statu
     ))
 }
 
-fn internal_error<E: std::fmt::Display>(message: &str) -> impl FnOnce(E) -> (StatusCode, Json<ErrorResponse>) {
+fn internal_error<E: std::fmt::Display>(message: &str) -> impl FnOnce(E) -> APIError {
     move |err| {
         eprintln!("[Internal Error] {message}: {err}");
         (
@@ -137,16 +133,9 @@ fn hash_content(bytes: &[u8]) -> Hash {
     hasher.finalize().into()
 }
 
-fn get_scores_map() -> &'static ScoresMap {
-    HASH_SCORES.get_or_init(|| {
-        let map = HashMap::new();
-        Arc::new(Mutex::new(map))
-    })
-}
-
 #[allow(deprecated)]
 fn generate_score() -> f32 {
     let mut rng = rand::thread_rng();
-    let score = rng.gen_range(9000..=10000);    
+    let score = rng.gen_range(9000..=10000);
     score as f32 / 100.0
 }
