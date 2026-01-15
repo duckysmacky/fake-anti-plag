@@ -24,6 +24,13 @@ struct UploadResponse {
     score: f32,
     file_name: String,
     bytes_received: usize,
+    char_count: usize,
+    word_count: usize,
+}
+
+#[derive(Serialize)]
+struct ErrorResponse {
+    error: String,
 }
 
 #[tokio::main]
@@ -36,7 +43,7 @@ async fn main() {
             l
         },
         Err(err) => {
-            eprintln!("Unable to bind a TCP listener: {}", err);
+            eprintln!("[Error] Unable to bind a TCP listener: {}", err);
             std::process::exit(1);
         }
     };
@@ -51,11 +58,11 @@ async fn main() {
         );
 
     if let Err(err) = axum::serve(listener, app).await {
-        eprintln!("Unable to start server: {}", err);
+        eprintln!("[Error] Unable to start server: {}", err);
     }
 }
 
-async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, (StatusCode, String)> {
+async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, (StatusCode, Json<ErrorResponse>)> {
     while let Some(field) = multipart
         .next_field()
         .await
@@ -70,6 +77,16 @@ async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, (Statu
             .map_err(internal_error("Failed to read file bytes"))?;
 
         println!("Received file '{}': {} bytes", file_name, data.len());
+
+        let text = String::from_utf8(data.to_vec()).map_err(|_| {(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(ErrorResponse {
+                error: "Uploaded file is not valid UTF-8 text".into()
+            })
+        )})?;
+
+        let char_count = text.chars().count();
+        let word_count = text.split_whitespace().count();
 
         let hash = hash_content(&data);
         let mut scores = {
@@ -87,18 +104,30 @@ async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, (Statu
             score: *score,
             file_name,
             bytes_received: data.len(),
+            char_count,
+            word_count,
         };
 
         return Ok(Json(response));
     }
 
-    Err((StatusCode::BAD_REQUEST, "No file field found".into()))
+    Err((
+        StatusCode::BAD_REQUEST,
+        Json(ErrorResponse {
+            error: "No file field found".into()
+        }),
+    ))
 }
 
-fn internal_error<E: std::fmt::Display>(message: &str) -> impl FnOnce(E) -> (StatusCode, String) {
+fn internal_error<E: std::fmt::Display>(message: &str) -> impl FnOnce(E) -> (StatusCode, Json<ErrorResponse>) {
     move |err| {
-        eprintln!("{message}: {err}");
-        (StatusCode::INTERNAL_SERVER_ERROR, message.to_string())
+        eprintln!("[Internal Error] {message}: {err}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse {
+                error: message.to_string(),
+            }),
+        )
     }
 }
 
