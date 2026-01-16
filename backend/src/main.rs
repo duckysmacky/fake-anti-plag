@@ -1,4 +1,6 @@
+use std::io::Read;
 use std::net::SocketAddr;
+use std::path::Path;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
@@ -82,12 +84,7 @@ async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, APIErr
         let upload_info = match db::get_upload(&hash) {
             Some(info) => info,
             None => {
-                let text = String::from_utf8(data.to_vec()).map_err(|_| {(
-                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                    Json(ErrorResponse {
-                        error: "Uploaded file is not valid UTF-8 text".into()
-                    })
-                )})?;
+                let text = extract_text(&file_name, &data)?;
 
                 let upload_info = UploadInfo::new(file_name, text);
 
@@ -113,6 +110,111 @@ async fn upload(mut multipart: Multipart) -> Result<Json<UploadResponse>, APIErr
             error: "No file field found".into()
         }),
     ))
+}
+
+fn extract_text(file_name: &str, data: &[u8]) -> Result<String, APIError> {
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match extension.as_str() {
+        "txt" | "" => String::from_utf8(data.to_vec()).map_err(|_| {
+            (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                Json(ErrorResponse {
+                    error: "Uploaded file is not valid UTF-8 text".into(),
+                }),
+            )
+        }),
+        "pdf" => pdf_extract::extract_text_from_mem(data).map_err(|err| {
+            eprintln!("[Internal Error] Failed to extract PDF text: {err}");
+            (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                Json(ErrorResponse {
+                    error: "Failed to extract text from PDF".into(),
+                }),
+            )
+        }),
+        "docx" => extract_docx_text(data),
+        _ => Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(ErrorResponse {
+                error: "Unsupported file type. Upload .txt, .pdf, or .docx.".into(),
+            }),
+        )),
+    }
+}
+
+fn extract_docx_text(data: &[u8]) -> Result<String, APIError> {
+    let cursor = std::io::Cursor::new(data);
+    let mut zip = zip::ZipArchive::new(cursor).map_err(|err| {
+        eprintln!("[Internal Error] Failed to read DOCX zip: {err}");
+        (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(ErrorResponse {
+                error: "Failed to read DOCX file".into(),
+            }),
+        )
+    })?;
+
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .and_then(|mut file| Ok(file.read_to_string(&mut xml)?))
+        .map_err(|err| {
+            eprintln!("[Internal Error] Failed to read DOCX document.xml: {err}");
+            (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                Json(ErrorResponse {
+                    error: "Failed to extract DOCX content".into(),
+                }),
+            )
+        })?;
+
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    reader.trim_text(true);
+    let mut buf = Vec::new();
+    let mut text = String::new();
+    let mut in_text = false;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(quick_xml::events::Event::Start(event)) => {
+                in_text = event.name().as_ref().ends_with(b":t") || event.name().as_ref() == b"t";
+            }
+            Ok(quick_xml::events::Event::End(_)) => {
+                in_text = false;
+            }
+            Ok(quick_xml::events::Event::Text(event)) if in_text => {
+                let chunk = event.unescape().map_err(|err| {
+                    eprintln!("[Internal Error] Failed to decode DOCX text: {err}");
+                    (
+                        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                        Json(ErrorResponse {
+                            error: "Failed to extract DOCX text".into(),
+                        }),
+                    )
+                })?;
+                text.push_str(&chunk);
+                text.push(' ');
+            }
+            Ok(quick_xml::events::Event::Eof) => break,
+            Err(err) => {
+                eprintln!("[Internal Error] Failed to parse DOCX XML: {err}");
+                return Err((
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    Json(ErrorResponse {
+                        error: "Failed to parse DOCX content".into(),
+                    }),
+                ));
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    Ok(text)
 }
 
 fn internal_error<E: std::fmt::Display>(message: &str) -> impl FnOnce(E) -> APIError {
