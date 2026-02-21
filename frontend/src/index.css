@@ -11,23 +11,22 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+
+  --color-primary: #8053f2;
+  --color-primary-dark: #653ec7;
 }
 
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-a:hover {
-  color: #535bf2;
+* {
+  border: none;
 }
 
 body {
   margin: 0;
   display: flex;
-  place-items: center;
-  min-width: 320px;
-  min-height: 100vh;
+  height: 100vh;
+  justify-content: center;
+  align-items: center;
+  padding-inline: 24px;
 }
 
 h1 {
@@ -36,33 +35,56 @@ h1 {
 }
 
 button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
+  border-radius: 12px;
+  padding: 0.8em 1.2em;
   font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
   background-color: #1a1a1a;
   cursor: pointer;
-  transition: border-color 0.25s;
+  text-transform: uppercase;
+  background-color: var(--color-primary);
+  font-weight: bold;
+  transition: 200ms all ease;
+  display: flex;
+  justify-content: center;
 }
 button:hover {
-  border-color: #646cff;
-}
-button:focus,
-button:focus-visible {
-  outline: 4px auto -webkit-focus-ring-color;
+  background-color: var(--color-primary-dark);
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    color: #213547;
-    background-color: #ffffff;
+.loader {
+  width: 16px;
+  height: 16px;
+  border: 3px var(--color-primary) solid;
+  border-top-color: transparent !important;
+  border-radius: 100px;
+  animation: loader-anim-rotate 1s linear infinite;
+}
+
+@keyframes loader-anim-rotate {
+  from {
+    rotate: 0;
   }
-  a:hover {
-    color: #747bff;
+  to {
+    rotate: 360deg;
   }
-  button {
-    background-color: #f9f9f9;
+}
+
+.loader.white {
+  border-color: white
+}
+
+.loading-text {
+  animation: loader-anim 1s linear infinite;
+}
+
+@keyframes loader-anim {
+  from {
+    opacity: 1
+  }
+  50% {
+    opacity: 0.7;
+  }
+  to {
+   opacity: 1
   }
 }

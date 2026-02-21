@@ -1,0 +1,67 @@
+main {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+
+    max-width: 700px;
+}
+
+.banner {
+    width: 30%;
+    align-self: center;
+
+    animation: banner-slide 0.75s ease-out;
+}
+
+@keyframes banner-slide {
+    from {
+        opacity: 0;
+        transform: translateX(-500px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+.title-accent {
+    color: var(--color-primary);
+    font-size: 1.5em;
+}
+
+.file-input {
+    display: none;
+}
+
+.loading-text {
+    animation: loading-text-anim 1s infinite ease;
+}
+
+@keyframes loading-text-anim {
+    from {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.7;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.score {
+    font-size: 150px;
+    animation: score-anim infinite ease 500ms;
+}
+
+@keyframes score-anim {
+    from {
+        scale: 0.8;
+    }
+    50% {
+        scale: 1.2;
+    }
+    to {
+        scale: 0.8;
+    }
+}
